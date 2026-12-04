@@ -13,7 +13,7 @@ npm run check
 npx wrangler deploy --dry-run
 ```
 
-真实部署前使用 `wrangler secret put PASSWORD` 写入密码。不要把密码、代理凭据、Cloudflare API Token 或 Telegram Token 提交到仓库。`wrangler.toml` 默认使用独立的 `vpn-sam-dev` 名称，不指向现有生产 Worker。
+真实部署前使用 `wrangler secret put PASSWORD` 写入密码。不要把密码、代理凭据、Cloudflare API Token 或 Telegram Token 提交到仓库。`wrangler.toml` 指向现有 `trojan` Worker，并通过 `keep_vars` 保留控制台中已有的生产变量。
 
 本分支保留原有 Trojan-over-WebSocket 线协议和订阅 URL，以兼容现有客户端；新增的协议解析测试覆盖完整帧、截断帧、SOCKS5 地址和通配符主机匹配。
 
