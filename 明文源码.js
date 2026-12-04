@@ -1,5 +1,6 @@
 
 import { connect } from "cloudflare:sockets";
+import { matchesHostPattern, parseSocks5Address, parseTrojanHeader } from "./src/protocol.js";
 
 let password = '';
 let proxyIP = '';
@@ -99,7 +100,7 @@ export default {
 				RproxyIP = env.RPROXYIP || !proxyIP ? 'true' : 'false';
 			}
 
-			const upgradeHeader = request.headers.get("Upgrade");
+			const upgradeHeader = request.headers.get("Upgrade")?.toLowerCase();
 			const url = new URL(request.url);
 			if (!upgradeHeader || upgradeHeader !== "websocket") {
 				if (env.ADD) addresses = await ADD(env.ADD);
@@ -151,7 +152,7 @@ export default {
 					const html = await KV(request, env);
 					return html;
 				case `/${password}`:
-					await sendMessage(`#获取订阅 ${FileName}`, request.headers.get('CF-Connecting-IP'), `UA: ${UA}</tg-spoiler>\n域名: ${url.hostname}\n<tg-spoiler>入口: ${url.pathname + url.search}</tg-spoiler>`);
+					ctx.waitUntil(Promise.resolve(sendMessage(`#获取订阅 ${FileName}`, request.headers.get('CF-Connecting-IP'), `UA: ${UA}</tg-spoiler>\n域名: ${url.hostname}\n<tg-spoiler>入口: ${url.pathname + url.search}</tg-spoiler>`)));
 					const 特洛伊Config = await get特洛伊Config(password, request.headers.get('Host'), sub, UA, RproxyIP, url, env);
 					const now = Date.now();
 					//const timestamp = Math.floor(now / 1000);
@@ -229,16 +230,24 @@ export default {
 					enableSocks = false;
 				}
 
-				return await 特洛伊OverWSHandler(request);
+				return await 特洛伊OverWSHandler(request, {
+					sha224Password,
+					banHosts: [...banHosts],
+					proxyIP,
+					enableSocks,
+					go2Socks5s: [...go2Socks5s],
+					parsedSocks5Address: { ...parsedSocks5Address },
+				});
 			}
 		} catch (err) {
-			let e = err;
-			return new Response(e.toString());
+			const requestId = crypto.randomUUID();
+			console.error(JSON.stringify({ event: "request_error", requestId, message: err instanceof Error ? err.message : String(err) }));
+			return new Response(`Internal error (${requestId})`, { status: 500, headers: { "Cache-Control": "no-store" } });
 		}
 	}
 };
 
-async function 特洛伊OverWSHandler(request) {
+async function 特洛伊OverWSHandler(request, connectionConfig) {
 	const webSocketPair = new WebSocketPair();
 	const [client, webSocket] = Object.values(webSocketPair);
 	webSocket.accept();
@@ -271,16 +280,15 @@ async function 特洛伊OverWSHandler(request) {
 				addressRemote = "",
 				rawClientData,
 				addressType
-			} = await parse特洛伊Header(chunk);
+			} = parseTrojanHeader(chunk, connectionConfig.sha224Password);
 			address = addressRemote;
 			portWithRandomLog = `${portRemote}--${Math.random()} tcp`;
 			if (hasError) {
 				throw new Error(message);
-				return;
 			}
-			if (!banHosts.includes(addressRemote)) {
+			if (!connectionConfig.banHosts.includes(addressRemote)) {
 				log(`处理 TCP 出站连接 ${addressRemote}:${portRemote}`);
-				handleTCPOutBound(remoteSocketWapper, addressRemote, portRemote, rawClientData, webSocket, log, addressType);
+				await handleTCPOutBound(remoteSocketWapper, addressRemote, portRemote, rawClientData, webSocket, log, addressType, connectionConfig);
 			} else {
 				throw new Error(`黑名单关闭 TCP 出站连接 ${addressRemote}:${portRemote}`);
 			}
@@ -301,6 +309,7 @@ async function 特洛伊OverWSHandler(request) {
 	});
 }
 
+/* Legacy parser retained in history; active parsing is implemented and tested in src/protocol.js.
 async function parse特洛伊Header(buffer) {
 	if (buffer.byteLength < 56) {
 		return {
@@ -397,20 +406,16 @@ async function parse特洛伊Header(buffer) {
 		addressType: atype
 	};
 }
+*/
 
-async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, log, addressType) {
+async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawClientData, webSocket, log, addressType, connectionConfig) {
 	async function useSocks5Pattern(address) {
-		if ( go2Socks5s.includes(atob('YWxsIGlu')) || go2Socks5s.includes(atob('Kg==')) ) return true;
-		return go2Socks5s.some(pattern => {
-			let regexPattern = pattern.replace(/\*/g, '.*');
-			let regex = new RegExp(`^${regexPattern}$`, 'i');
-			return regex.test(address);
-		});
+		return matchesHostPattern(address, connectionConfig.go2Socks5s);
 	}
 	async function connectAndWrite(address, port, socks = false) {
 		log(`connected to ${address}:${port}`);
 		//if (/^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?).){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$/.test(address)) address = `${atob('d3d3Lg==')}${address}${atob('LmlwLjA5MDIyNy54eXo=')}`;
-		const tcpSocket = socks ? await socks5Connect(addressType, address, port, log)
+		const tcpSocket = socks ? await socks5Connect(addressType, address, port, log, connectionConfig.parsedSocks5Address)
 		: connect({
 			hostname: address,
 			port
@@ -423,20 +428,21 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
 		return tcpSocket;
 	}
 	async function retry() {
-		if (enableSocks) {
+		if (connectionConfig.enableSocks) {
 			tcpSocket = await connectAndWrite(addressRemote, portRemote, true);
 		} else {
-			if (!proxyIP || proxyIP == '') {
-				proxyIP = atob('UFJPWFlJUC50cDEuZnh4ay5kZWR5bi5pbw==');
-			} else if (proxyIP.includes(']:')) {
-				portRemote = proxyIP.split(']:')[1] || portRemote;
-				proxyIP = proxyIP.split(']:')[0] || proxyIP;
-			} else if (proxyIP.split(':').length === 2) {
-				portRemote = proxyIP.split(':')[1] || portRemote;
-				proxyIP = proxyIP.split(':')[0] || proxyIP;
+			let retryProxyIP = connectionConfig.proxyIP;
+			if (!retryProxyIP) {
+				retryProxyIP = atob('UFJPWFlJUC50cDEuZnh4ay5kZWR5bi5pbw==');
+			} else if (retryProxyIP.includes(']:')) {
+				portRemote = retryProxyIP.split(']:')[1] || portRemote;
+				retryProxyIP = retryProxyIP.split(']:')[0] || retryProxyIP;
+			} else if (retryProxyIP.split(':').length === 2) {
+				portRemote = retryProxyIP.split(':')[1] || portRemote;
+				retryProxyIP = retryProxyIP.split(':')[0] || retryProxyIP;
 			}
-			if (proxyIP.includes('.tp')) portRemote = proxyIP.split('.tp')[1].split('.')[0] || portRemote;
-			tcpSocket = await connectAndWrite(proxyIP || addressRemote, portRemote);
+			if (retryProxyIP.includes('.tp')) portRemote = retryProxyIP.split('.tp')[1].split('.')[0] || portRemote;
+			tcpSocket = await connectAndWrite(retryProxyIP || addressRemote, portRemote);
 		}
 		tcpSocket.closed.catch((error) => {
 			console.log("retry tcpSocket closed error", error);
@@ -446,7 +452,7 @@ async function handleTCPOutBound(remoteSocket, addressRemote, portRemote, rawCli
 		remoteSocketToWS(tcpSocket, webSocket, null, log);
 	}
 	let useSocks = false;
-	if (go2Socks5s.length > 0 && enableSocks ) useSocks = await useSocks5Pattern(addressRemote);
+	if (connectionConfig.go2Socks5s.length > 0 && connectionConfig.enableSocks) useSocks = await useSocks5Pattern(addressRemote);
 	let tcpSocket = await connectAndWrite(addressRemote, portRemote, useSocks);
 	remoteSocketToWS(tcpSocket, webSocket, retry, log);
 }
@@ -974,14 +980,7 @@ async function get特洛伊Config(password, hostName, sub, UA, RproxyIP, _url, e
 
 async function sendMessage(type, ip, add_data = "") {
 	if ( BotToken !== '' && ChatID !== ''){
-		let msg = "";
-		const response = await fetch(`http://ip-api.com/json/${ip}?lang=zh-CN`);
-		if (response.status == 200) {
-			const ipInfo = await response.json();
-			msg = `${type}\nIP: ${ip}\n国家: ${ipInfo.country}\n<tg-spoiler>城市: ${ipInfo.city}\n组织: ${ipInfo.org}\nASN: ${ipInfo.as}\n${add_data}`;
-		} else {
-			msg = `${type}\nIP: ${ip}\n<tg-spoiler>${add_data}`;
-		}
+		const msg = `${type}\nIP: ${ip || 'unknown'}\n<tg-spoiler>${add_data}`;
 	
 		let url = "https://api.telegram.org/bot"+ BotToken +"/sendMessage?chat_id=" + ChatID + "&parse_mode=HTML&text=" + encodeURIComponent(msg);
 		return fetch(url, {
@@ -1002,8 +1001,8 @@ async function sendMessage(type, ip, add_data = "") {
  * @param {number} portRemote
  * @param {function} log The logging function.
  */
-async function socks5Connect(addressType, addressRemote, portRemote, log) {
-	const { username, password, hostname, port } = parsedSocks5Address;
+async function socks5Connect(addressType, addressRemote, portRemote, log, socksAddress) {
+	const { username, password, hostname, port } = socksAddress;
 	// Connect to the SOCKS server
 	const socket = connect({
 		hostname,
@@ -1142,6 +1141,8 @@ async function socks5Connect(addressType, addressRemote, portRemote, log) {
  * @param {string} address
  */
 function socks5AddressParser(address) {
+	return parseSocks5Address(address);
+	/* Legacy parser retained for compatibility reference.
 	let [latter, former] = address.split("@").reverse();
 	let username, password, hostname, port;
 	if (former) {
@@ -1168,6 +1169,7 @@ function socks5AddressParser(address) {
 		hostname,
 		port,
 	}
+	*/
 }
 
 function isValidIPv4(address) {

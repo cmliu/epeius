@@ -1,0 +1,12 @@
+name = "vpn-sam-dev"
+main = "明文源码.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+
+[observability]
+enabled = true
+head_sampling_rate = 1.0
+
+# Secrets must be configured with `wrangler secret put`; never commit them.
+# Required: PASSWORD
+# Optional bindings: KV

@@ -1,4 +1,4 @@
-name: Obfuscate and Commit
+name: Legacy obfuscation (disabled)
 
 on:
     #push:
@@ -8,6 +8,7 @@ on:
 
 jobs:
   obfuscate:
+    if: ${{ false }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
