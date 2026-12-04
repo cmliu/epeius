@@ -1,6 +1,22 @@
 # 🚀 epeius
 这是一个基于 CF Worker 平台的脚本，在原版的基础上修改了显示 Trojan 配置信息转换为订阅内容。使用该脚本，你可以方便地将 Trojan 配置信息使用在线配置转换到 Clash 或 Singbox 等工具中。
 
+> 开发分支说明：`codex/cloudflare-2026-modernization` 只用于审计与升级，不会自动合并或部署生产。标准部署入口是可读的 `明文源码.js`；`_worker.js` 是旧版混淆产物，不再作为可信源码或部署入口。
+
+## 现代化开发流程
+
+要求 Node.js 22 或更高版本。首次检出后运行：
+
+```sh
+npm install
+npm run check
+npx wrangler deploy --dry-run
+```
+
+真实部署前使用 `wrangler secret put PASSWORD` 写入密码。不要把密码、代理凭据、Cloudflare API Token 或 Telegram Token 提交到仓库。`wrangler.toml` 指向现有 `trojan` Worker，并通过 `keep_vars` 保留控制台中已有的生产变量。
+
+本分支保留原有 Trojan-over-WebSocket 线协议和订阅 URL，以兼容现有客户端；新增的协议解析测试覆盖完整帧、截断帧、SOCKS5 地址和通配符主机匹配。
+
 - **一步到位**部署视频教程：https://youtu.be/MBlAqYajVSY ***小白必看 一步到胃 最佳推荐!!!***
 - **自制优选**订阅视频教程：https://youtu.be/jOhq3QpXG_I *折腾自己的专属订阅*
 - **进阶使用**技巧视频教程：https://youtu.be/0Cd8uTNJj1Q *然后成为折腾的王*
